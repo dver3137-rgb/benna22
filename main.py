@@ -1,77 +1,48 @@
+import os
 import telebot
 from telebot import types
 
-# 1. Вставьте токен вашего бота от @BotFather
-TOKEN = '8710880919:AAGGmU2TWtvgNT7DRb_g-NnTzArXdHriPac'
-
-# 2. Вставьте ваш Telegram ID (число без кавычек, из @userinfobot)
-ADMIN_ID = 1500025483
-
+TOKEN = 'ТВОЙ_ТОКЕН_БОТА'  # Замени на свой токен от BotFather
 bot = telebot.TeleBot(TOKEN)
 
-# Хранилище ID фотографий в Telegram
-schedule_photo_id = None
-bells_photo_id = None
+# Папка для сохранения фото
+photos = {"lessons": None, "bells": None}
 
-# Режим загрузки для админа ('lessons' или 'bells')
-admin_upload_mode = None
-
-# --- Команда /start ---
 @bot.message_handler(commands=['start'])
 def start(message):
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
-    btn_schedule = types.KeyboardButton("📅 Расписание уроков")
-    btn_bells = types.KeyboardButton("🔔 Расписание звонков")
-    markup.add(btn_schedule, btn_bells)
-    
-    bot.send_message(
-        message.chat.id, 
-        "Привет! Выберите, какое расписание вы хотите посмотреть:", 
-        reply_markup=markup
-    )
+    btn1 = types.KeyboardButton("📅 Расписание уроков")
+    btn2 = types.KeyboardButton("🔔 Расписание звонков")
+    markup.add(btn1, btn2)
+    bot.send_message(message.chat.id, "Привет! Выбери, что хочешь посмотреть или обновить:", reply_markup=markup)
 
-# --- Нажатие кнопок ---
-@bot.message_handler(func=lambda message: message.text in ["📅 Расписание уроков", "🔔 Расписание звонков"])
-def handle_buttons(message):
-    global admin_upload_mode
-    
-    if message.text == "📅 Расписание уроков":
-        if schedule_photo_id:
-            bot.send_photo(message.chat.id, photo=schedule_photo_id, caption="📅 Актуальное расписание уроков")
-        else:
-            bot.send_message(message.chat.id, "Расписание уроков ещё не загружено.")
-            
-        # Подсказка для админа
-        if message.from_user.id == ADMIN_ID:
-            admin_upload_mode = 'lessons'
-            bot.send_message(message.chat.id, "💡 *Админ-режим:* Пришлите фото, чтобы обновить расписание *уроков*.", parse_mode="Markdown")
-
-    elif message.text == "🔔 Расписание звонков":
-        if bells_photo_id:
-            bot.send_photo(message.chat.id, photo=bells_photo_id, caption="🔔 Расписание звонков")
-        else:
-            bot.send_message(message.chat.id, "Расписание звонков ещё не загружено.")
-            
-        # Подсказка для админа
-        if message.from_user.id == ADMIN_ID:
-            admin_upload_mode = 'bells'
-            bot.send_message(message.chat.id, "💡 *Админ-режим:* Пришлите фото, чтобы обновить расписание *звонков*.", parse_mode="Markdown")
-
-# --- Приём фото от администратора ---
 @bot.message_handler(content_types=['photo'])
 def handle_photo(message):
-    global schedule_photo_id, bells_photo_id, admin_upload_mode
+    file_info = bot.get_file(message.photo[-1].file_id)
+    caption = message.caption or ""
     
-    if message.from_user.id == ADMIN_ID:
-        photo_id = message.photo[-1].file_id
-        
-        if admin_upload_mode == 'bells':
-            bells_photo_id = photo_id
-            bot.reply_to(message, "✅ Обновлено расписание *звонков*!", parse_mode="Markdown")
-        else:
-            schedule_photo_id = photo_id
-            bot.reply_to(message, "✅ Обновлено расписание *уроков*!", parse_mode="Markdown")
+    if "звонок" in caption.lower() or "звонки" in caption.lower():
+        photos["bells"] = message.photo[-1].file_id
+        bot.reply_to(message, "✅ Фото расписания звонков обновлено!")
     else:
-        bot.reply_to(message, "У вас нет прав для обновления расписания.")
+        photos["lessons"] = message.photo[-1].file_id
+        bot.reply_to(message, "✅ Фото расписания уроков обновлено!")
 
-bot.polling(none_stop=True)
+@bot.message_handler(func=lambda message: True)
+def handle_text(message):
+    if message.text == "📅 Расписание уроков":
+        if photos["lessons"]:
+            bot.send_photo(message.chat.id, photos["lessons"], caption="📅 Актуальное расписание уроков")
+        else:
+            bot.send_message(message.chat.id, "Расписание уроков еще не загружено. Отправь фото с подписью!")
+    elif message.text == "🔔 Расписание звонков":
+        if photos["bells"]:
+            bot.send_photo(message.chat.id, photos["bells"], caption="🔔 Актуальное расписание звонков")
+        else:
+            bot.send_message(message.chat.id, "Расписание звонков еще не загружено. Отправь фото!")
+    else:
+        bot.send_message(message.chat.id, "Нажми на одну из кнопок снизу 👇")
+
+# Фикс для Render, чтобы он не искал веб-порт
+port = int(os.environ.get('PORT', 5000))
+bot.infinity_polling()
