@@ -4,8 +4,10 @@ from telebot import types
 from flask import Flask
 import threading
 
-# Токен
-TOKEN = '8710880919:AAGchx-nyUdUnKosqWZByLAeWoM4tuKQW5M' # НЕ ЗАБУДЬ ВСТАВИТЬ СВОЙ
+# Настройки
+TOKEN = '8710880919:AAGchx-nyUdUnKosqWZByLAeWoM4tuKQW5M'          # Твой токен от BotFather
+ADMIN_ID = 1500025483               # ВСТАВЬ СЮДА СВОЙ TELEGRAM ID (число без кавычек)
+
 bot = telebot.TeleBot(TOKEN)
 
 # Веб-сервер для Render
@@ -23,10 +25,15 @@ def start(message):
     btn1 = types.KeyboardButton("📅 Расписание уроков")
     btn2 = types.KeyboardButton("🔔 Расписание звонков")
     markup.add(btn1, btn2)
-    bot.send_message(message.chat.id, "Привет! Бот запущен и готов к работе.", reply_markup=markup)
+    bot.send_message(message.chat.id, "Привет! Выбери расписание:", reply_markup=markup)
 
 @bot.message_handler(content_types=['photo'])
 def handle_photo(message):
+    # Проверка на админа: если пишет НЕ админ, игнорируем загрузку
+    if message.from_user.id != ADMIN_ID:
+        bot.reply_to(message, "⛔ У вас нет прав для обновления расписания.")
+        return
+
     caption = message.caption or ""
     if "звонок" in caption.lower() or "звонки" in caption.lower():
         photos["bells"] = message.photo[-1].file_id
@@ -41,19 +48,18 @@ def handle_text(message):
         if photos["lessons"]:
             bot.send_photo(message.chat.id, photos["lessons"], caption="📅 Актуальное расписание уроков")
         else:
-            bot.send_message(message.chat.id, "Загрузи фото расписания уроков!")
+            bot.send_message(message.chat.id, "Расписание уроков еще не загружено.")
     elif message.text == "🔔 Расписание звонков":
         if photos["bells"]:
             bot.send_photo(message.chat.id, photos["bells"], caption="🔔 Актуальное расписание звонков")
         else:
-            bot.send_message(message.chat.id, "Загрузи фото расписания звонков (подпиши 'звонки')!")
+            bot.send_message(message.chat.id, "Расписание звонков еще не загружено.")
+    else:
+        bot.send_message(message.chat.id, "Нажми на одну из кнопок снизу 👇")
 
-# Запуск бота и сервера
 def run_bot():
     bot.infinity_polling()
 
 if __name__ == "__main__":
-    # Запускаем бота в отдельном потоке
     threading.Thread(target=run_bot).start()
-    # Запускаем веб-сервер
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 10000)))
