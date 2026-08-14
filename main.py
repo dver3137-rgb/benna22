@@ -2,7 +2,7 @@ import os
 import telebot
 from telebot import types
 
-TOKEN = 'ТВОЙ_ТОКЕН_БОТА'  # Замени на свой токен от BotFather
+TOKEN = '8710880919:AAGGmU2TWtvgNT7DRb_g-NnTzArXdHriPac'  # Замени на свой токен от BotFather
 bot = telebot.TeleBot(TOKEN)
 
 # Папка для сохранения фото
