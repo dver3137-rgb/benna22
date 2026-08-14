@@ -1,14 +1,28 @@
 import os
+import time
 import telebot
 from telebot import types
 
 TOKEN = '8710880919:AAGGmU2TWtvgNT7DRb_g-NnTzArXdHriPac'
-# Замени 123456789 на твой ID, который узнал у @userinfobot
 ADMIN_ID = 1500025483  
 
 bot = telebot.TeleBot(TOKEN)
 
 photos = {"lessons": None, "bells": None}
+
+# Словарь для отслеживания времени последнего сообщения пользователей
+user_last_message = {}
+
+def is_spamming(user_id):
+    """Проверяет, спамит ли пользователь (задержка 3 секунды)."""
+    current_time = time.time()
+    last_time = user_last_message.get(user_id, 0)
+    
+    if current_time - last_time < 3:  # 3 секунды между нажатиями
+        return True
+    
+    user_last_message[user_id] = current_time
+    return False
 
 @bot.message_handler(commands=['start'])
 def start(message):
@@ -20,7 +34,6 @@ def start(message):
 
 @bot.message_handler(content_types=['photo'])
 def handle_photo(message):
-    # Проверка: если пишет НЕ админ — игнорируем/запрещаем
     if message.from_user.id != ADMIN_ID:
         bot.reply_to(message, "⛔ У тебя нет прав для обновления расписания!")
         return
@@ -35,6 +48,10 @@ def handle_photo(message):
 
 @bot.message_handler(func=lambda message: True)
 def handle_text(message):
+    # Проверка на спам
+    if is_spamming(message.from_user.id):
+        return  # Просто игнорируем частые нажатия, не загружая сервер!
+
     if message.text == "📅 Расписание уроков":
         if photos["lessons"]:
             bot.send_photo(message.chat.id, photos["lessons"], caption="📅 Актуальное расписание уроков")
