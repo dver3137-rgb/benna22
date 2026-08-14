@@ -5,7 +5,7 @@ from flask import Flask
 import threading
 
 # Токен
-TOKEN = 'ТВОЙ_ТОКЕН_БОТА' # НЕ ЗАБУДЬ ВСТАВИТЬ СВОЙ
+TOKEN = '8710880919:AAGchx-nyUdUnKosqWZByLAeWoM4tuKQW5M' # НЕ ЗАБУДЬ ВСТАВИТЬ СВОЙ
 bot = telebot.TeleBot(TOKEN)
 
 # Веб-сервер для Render
