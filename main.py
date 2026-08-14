@@ -1,28 +1,21 @@
 import os
-import time
 import telebot
 from telebot import types
+from flask import Flask
+import threading
 
-TOKEN = '8710880919:AAGGmU2TWtvgNT7DRb_g-NnTzArXdHriPac'
-ADMIN_ID = 1500025483  
-
+# Токен
+TOKEN = 'ТВОЙ_ТОКЕН_БОТА' # НЕ ЗАБУДЬ ВСТАВИТЬ СВОЙ
 bot = telebot.TeleBot(TOKEN)
 
+# Веб-сервер для Render
+app = Flask(__name__)
+@app.route('/')
+def home():
+    return "Bot is alive!"
+
+# Память бота
 photos = {"lessons": None, "bells": None}
-
-# Словарь для отслеживания времени последнего сообщения пользователей
-user_last_message = {}
-
-def is_spamming(user_id):
-    """Проверяет, спамит ли пользователь (задержка 3 секунды)."""
-    current_time = time.time()
-    last_time = user_last_message.get(user_id, 0)
-    
-    if current_time - last_time < 3:  # 3 секунды между нажатиями
-        return True
-    
-    user_last_message[user_id] = current_time
-    return False
 
 @bot.message_handler(commands=['start'])
 def start(message):
@@ -30,14 +23,10 @@ def start(message):
     btn1 = types.KeyboardButton("📅 Расписание уроков")
     btn2 = types.KeyboardButton("🔔 Расписание звонков")
     markup.add(btn1, btn2)
-    bot.send_message(message.chat.id, "Привет! Выбери, что хочешь посмотреть:", reply_markup=markup)
+    bot.send_message(message.chat.id, "Привет! Бот запущен и готов к работе.", reply_markup=markup)
 
 @bot.message_handler(content_types=['photo'])
 def handle_photo(message):
-    if message.from_user.id != ADMIN_ID:
-        bot.reply_to(message, "⛔ У тебя нет прав для обновления расписания!")
-        return
-
     caption = message.caption or ""
     if "звонок" in caption.lower() or "звонки" in caption.lower():
         photos["bells"] = message.photo[-1].file_id
@@ -48,22 +37,23 @@ def handle_photo(message):
 
 @bot.message_handler(func=lambda message: True)
 def handle_text(message):
-    # Проверка на спам
-    if is_spamming(message.from_user.id):
-        return  # Просто игнорируем частые нажатия, не загружая сервер!
-
     if message.text == "📅 Расписание уроков":
         if photos["lessons"]:
             bot.send_photo(message.chat.id, photos["lessons"], caption="📅 Актуальное расписание уроков")
         else:
-            bot.send_message(message.chat.id, "Расписание уроков еще не загружено.")
+            bot.send_message(message.chat.id, "Загрузи фото расписания уроков!")
     elif message.text == "🔔 Расписание звонков":
         if photos["bells"]:
             bot.send_photo(message.chat.id, photos["bells"], caption="🔔 Актуальное расписание звонков")
         else:
-            bot.send_message(message.chat.id, "Расписание звонков еще не загружено.")
-    else:
-        bot.send_message(message.chat.id, "Нажми на одну из кнопок снизу 👇")
+            bot.send_message(message.chat.id, "Загрузи фото расписания звонков (подпиши 'звонки')!")
 
-port = int(os.environ.get('PORT', 5000))
-bot.infinity_polling()
+# Запуск бота и сервера
+def run_bot():
+    bot.infinity_polling()
+
+if __name__ == "__main__":
+    # Запускаем бота в отдельном потоке
+    threading.Thread(target=run_bot).start()
+    # Запускаем веб-сервер
+    app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 10000)))
