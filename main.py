@@ -23,7 +23,7 @@ app = Flask(__name__)
 def home():
     return "Bot is alive!"
 
-# Антиспам (чуть мягче для живого чата: 1.5 сек)
+# Антиспам
 user_last_message_time = {}
 
 def is_spamming(user_id):
@@ -45,7 +45,7 @@ def write_file_id(filename, file_id):
     with open(filename, "w", encoding="utf-8") as f:
         f.write(file_id)
 
-# Кэш расписаний в памяти, чтобы не дёргать диск на каждом запросе
+# Кэш расписаний в памяти
 cached_lessons_id = read_file_id(LESSONS_FILE)
 cached_bells_id = read_file_id(BELLS_FILE)
 
@@ -69,6 +69,21 @@ def register_user(chat_id):
             known_users.add(chat_id)
             with open(USERS_FILE, "a", encoding="utf-8") as f:
                 f.write(f"{chat_id}\n")
+
+def notify_users(text):
+    users = list(known_users)
+    if not users:
+        return 0, 0
+    sent = 0
+    failed = 0
+    for uid in users:
+        try:
+            bot.send_message(uid, text, reply_markup=build_main_keyboard())
+            sent += 1
+            time.sleep(0.05)
+        except Exception:
+            failed += 1
+    return sent, failed
 
 # Статистика запросов
 stats_lock = threading.Lock()
@@ -133,7 +148,6 @@ def stats_command(message):
         s = dict(stats_data)
     users_count = len(known_users)
 
-    # Берём последние 15 записей из лога, чтобы не раздувать сообщение
     recent_lines = []
     if os.path.exists(STATS_LOG_FILE):
         with open(STATS_LOG_FILE, "r", encoding="utf-8") as f:
@@ -165,7 +179,7 @@ def handle_photo(message):
     caption = message.caption or ""
     caption_lower = caption.lower().strip()
 
-    # Рассылка всем пользователям: фото с подписью "/broadcast" или "/рассылка"
+    # Рассылка самой фотки всем по команде /broadcast или /рассылка
     if caption_lower.startswith("/broadcast") or caption_lower.startswith("/рассылка"):
         parts = caption.split(maxsplit=1)
         custom_caption = parts[1] if len(parts) > 1 else None
@@ -196,15 +210,22 @@ def handle_photo(message):
         )
         return
 
-    # Обычное сохранение расписания (только для админа)
+    # Обновление расписания + авто-уведомление всем
     if "звонок" in caption_lower or "звонки" in caption_lower:
         write_file_id(BELLS_FILE, photo_id)
         cached_bells_id = photo_id
-        bot.reply_to(message, "✅ Фото расписания звонков сохранено НАВСЕГДА!")
+        bot.reply_to(message, "✅ Фото расписания звонков сохранено! Рассылаю уведомление...")
+        sent, failed = notify_users("🔔 Расписание звонков обновилось, можешь смотреть по кнопке!")
     else:
         write_file_id(LESSONS_FILE, photo_id)
         cached_lessons_id = photo_id
-        bot.reply_to(message, "✅ Фото расписания уроков сохранено НАВСЕГДА!")
+        bot.reply_to(message, "✅ Фото расписания уроков сохранено! Рассылаю уведомление...")
+        sent, failed = notify_users("📅 Расписание уроков обновилось, можешь смотреть по кнопке!")
+
+    bot.send_message(
+        message.chat.id,
+        f"📣 Уведомление отправлено.\nДоставлено: {sent}\nОшибок: {failed}"
+    )
 
 @bot.message_handler(func=lambda message: True)
 def handle_text(message):
