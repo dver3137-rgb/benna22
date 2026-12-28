@@ -285,7 +285,7 @@ def start_suggestion(message):
 # Приём фото в режиме предложки (выше общего handle_photo)
 @bot.message_handler(
     content_types=["photo"],
-    func=lambda m: m.from_user.id in waiting_suggestion and m.from_user.id != ADMIN_ID,
+    func=lambda m: m.from_user.id in waiting_suggestion,
 )
 def handle_suggestion_photo(message):
     user = message.from_user
@@ -399,7 +399,7 @@ def handle_admin_broadcast_text(message):
         reply_markup=build_admin_keyboard()
     )
 
-@bot.message_handler(func=lambda m: m.from_user.id in waiting_suggestion and m.from_user.id != ADMIN_ID)
+@bot.message_handler(func=lambda m: m.from_user.id in waiting_suggestion)
 def handle_suggestion_text(message):
     user = message.from_user
     now = time.time()
