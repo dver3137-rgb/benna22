@@ -1,3 +1,4 @@
+import html
 import os
 import time
 import threading
@@ -8,11 +9,15 @@ from flask import Flask
 # Настройки
 TOKEN = os.environ.get("BOT_TOKEN", "8710880919:AAGchx-nyUdUnKosqWZByLAeWoM4tuKQW5M")
 ADMIN_ID = 1500025483
+TWINK_ID = 9012013071
 
 USERS_FILE = "users.txt"
 LESSONS_FILE = "lessons.txt"
 BELLS_FILE = "bells.txt"
 STATS_LOG_FILE = "requests_log.txt"
+SUGGEST_LOG_FILE = "suggestions_log.txt"
+
+SUGGEST_COOLDOWN = 45
 
 bot = telebot.TeleBot(TOKEN)
 
@@ -25,6 +30,7 @@ def home():
 
 # Антиспам
 user_last_message_time = {}
+last_suggestion_time = {}
 
 def is_spamming(user_id):
     current_time = time.time()
@@ -48,6 +54,18 @@ def write_file_id(filename, file_id):
 # Кэш расписаний в памяти
 cached_lessons_id = read_file_id(LESSONS_FILE)
 cached_bells_id = read_file_id(BELLS_FILE)
+
+# Состояния предложки и админ-меню
+state_lock = threading.Lock()
+waiting_suggestion = set()
+admin_state = None  # None | "set_lessons" | "set_bells" | "broadcast_photo" | "broadcast_text"
+
+def clear_user_state(user_id):
+    global admin_state
+    with state_lock:
+        waiting_suggestion.discard(user_id)
+        if user_id == ADMIN_ID:
+            admin_state = None
 
 # База пользователей
 def load_users():
@@ -119,24 +137,63 @@ def log_request(user, action_name):
         except Exception:
             pass
 
+def log_suggestion(line):
+    try:
+        with open(SUGGEST_LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
 def build_main_keyboard():
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
     btn1 = types.KeyboardButton("📅 Расписание уроков")
     btn2 = types.KeyboardButton("🔔 Расписание звонков")
+    btn3 = types.KeyboardButton("💡 Предложка")
     markup.add(btn1, btn2)
+    markup.add(btn3)
+    return markup
+
+def build_cancel_keyboard():
+    markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
+    markup.add(types.KeyboardButton("❌ Отмена"))
+    return markup
+
+def build_admin_keyboard():
+    markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
+    markup.add(
+        types.KeyboardButton("🖼 Обновить уроки"),
+        types.KeyboardButton("🔔 Обновить звонки"),
+    )
+    markup.add(
+        types.KeyboardButton("📸 Фото всем"),
+        types.KeyboardButton("✉️ Текст всем"),
+    )
+    markup.add(
+        types.KeyboardButton("📄 Лог"),
+        types.KeyboardButton("❌ Отмена"),
+    )
     return markup
 
 @bot.message_handler(commands=["start"])
 def start(message):
     if is_spamming(message.from_user.id):
         return
+    clear_user_state(message.from_user.id)
     register_user(message.chat.id)
     log_request(message.from_user, "/start")
     bot.send_message(
         message.chat.id,
-        "Привет! Выбери расписание:",
+        "Привет! Выбери расписание или кинь идею в предложку:",
         reply_markup=build_main_keyboard()
     )
+
+@bot.message_handler(commands=["menu"])
+def admin_menu(message):
+    if message.from_user.id != ADMIN_ID:
+        bot.reply_to(message, "⛔ Меню доступно только админу.")
+        return
+    clear_user_state(ADMIN_ID)
+    bot.send_message(message.chat.id, "🛠 Админ-меню:", reply_markup=build_admin_keyboard())
 
 @bot.message_handler(commands=["stats"])
 def stats_command(message):
@@ -153,7 +210,7 @@ def stats_command(message):
         with open(STATS_LOG_FILE, "r", encoding="utf-8") as f:
             recent_lines = [ln.strip() for ln in f.readlines()[-15:]]
 
-    recent_text = "\n".join(recent_lines) if recent_lines else "Пока пусто"
+    recent_text = html.escape("\n".join(recent_lines)) if recent_lines else "Пока пусто"
 
     text = (
         "📊 <b>Статистика бота</b>\n\n"
@@ -166,9 +223,97 @@ def stats_command(message):
     )
     bot.send_message(message.chat.id, text, parse_mode="HTML")
 
+# Отмена (и для юзеров в предложке, и для админа)
+@bot.message_handler(func=lambda m: m.text == "❌ Отмена")
+def cancel_action(message):
+    uid = message.from_user.id
+    clear_user_state(uid)
+    bot.send_message(message.chat.id, "Отменил.", reply_markup=build_main_keyboard())
+
+# Кнопки админ-меню
+@bot.message_handler(func=lambda m: m.from_user.id == ADMIN_ID and m.text in {
+    "🖼 Обновить уроки",
+    "🔔 Обновить звонки",
+    "📸 Фото всем",
+    "✉️ Текст всем",
+    "📄 Лог",
+})
+def handle_admin_buttons(message):
+    global admin_state
+    t = message.text
+
+    if t == "📄 Лог":
+        if not os.path.exists(STATS_LOG_FILE):
+            bot.send_message(message.chat.id, "Лог пока пуст.", reply_markup=build_admin_keyboard())
+            return
+        with open(STATS_LOG_FILE, "r", encoding="utf-8") as f:
+            lines = [ln.strip() for ln in f.readlines()[-30:]]
+        raw = "\n".join(lines) if lines else "Пусто"
+        bot.send_message(message.chat.id, raw[-3900:], reply_markup=build_admin_keyboard())
+        return
+
+    with state_lock:
+        if t == "🖼 Обновить уроки":
+            admin_state = "set_lessons"
+            prompt = "Кидай новое фото расписания уроков."
+        elif t == "🔔 Обновить звонки":
+            admin_state = "set_bells"
+            prompt = "Кидай новое фото расписания звонков."
+        elif t == "📸 Фото всем":
+            admin_state = "broadcast_photo"
+            prompt = "Кидай фотку (можно с подписью), разошлю всем."
+        else:
+            admin_state = "broadcast_text"
+            prompt = "Напиши текст объявления, разошлю всем."
+
+    bot.send_message(message.chat.id, prompt, reply_markup=build_cancel_keyboard())
+
+# Вход в предложку
+@bot.message_handler(func=lambda m: m.text == "💡 Предложка")
+def start_suggestion(message):
+    if is_spamming(message.from_user.id):
+        return
+    register_user(message.chat.id)
+    with state_lock:
+        waiting_suggestion.add(message.from_user.id)
+    bot.send_message(
+        message.chat.id,
+        "Кидай идею по боту или каналу — текстом или фоткой (с подписью). Передумал — жми «❌ Отмена».",
+        reply_markup=build_cancel_keyboard()
+    )
+
+# Приём фото в режиме предложки (выше общего handle_photo)
+@bot.message_handler(
+    content_types=["photo"],
+    func=lambda m: m.from_user.id in waiting_suggestion and m.from_user.id != ADMIN_ID,
+)
+def handle_suggestion_photo(message):
+    user = message.from_user
+    now = time.time()
+    if now - last_suggestion_time.get(user.id, 0) < SUGGEST_COOLDOWN:
+        left = int(SUGGEST_COOLDOWN - (now - last_suggestion_time[user.id]))
+        bot.send_message(message.chat.id, f"Погоди чутка, ещё ~{left} сек.")
+        return
+
+    file_id = message.photo[-1].file_id
+    caption = (message.caption or "").strip()
+    header = f"💡 <b>Предложка</b> от {html.escape(format_user_label(user))}"
+    safe_cap = html.escape(caption) if caption else "—"
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+
+    try:
+        bot.send_photo(TWINK_ID, file_id, caption=f"{header}\nПодпись: {safe_cap}", parse_mode="HTML")
+        last_suggestion_time[user.id] = now
+        clear_user_state(user.id)
+        log_suggestion(f"[{stamp}] {format_user_label(user)} PHOTO: {caption}")
+        bot.send_message(message.chat.id, "Улетело в предложку!", reply_markup=build_main_keyboard())
+    except Exception:
+        bot.send_message(message.chat.id, "Не удалось отправить, попробуй позже.", reply_markup=build_main_keyboard())
+
+# Админские фото по состояниям и общий handle_photo
 @bot.message_handler(content_types=["photo"])
 def handle_photo(message):
-    global cached_lessons_id, cached_bells_id
+    global cached_lessons_id, cached_bells_id, admin_state
     register_user(message.chat.id)
 
     if message.from_user.id != ADMIN_ID:
@@ -179,20 +324,24 @@ def handle_photo(message):
     caption = message.caption or ""
     caption_lower = caption.lower().strip()
 
-    # Рассылка самой фотки всем по команде /broadcast или /рассылка
-    if caption_lower.startswith("/broadcast") or caption_lower.startswith("/рассылка"):
-        parts = caption.split(maxsplit=1)
-        custom_caption = parts[1] if len(parts) > 1 else None
-        users = list(known_users)
+    with state_lock:
+        current_state = admin_state
+        admin_state = None
 
+    if current_state == "broadcast_photo" or caption_lower.startswith("/broadcast") or caption_lower.startswith("/рассылка"):
+        if current_state == "broadcast_photo":
+            custom_caption = caption.strip() or None
+        else:
+            parts = caption.split(maxsplit=1)
+            custom_caption = parts[1] if len(parts) > 1 else None
+
+        users = list(known_users)
         if not users:
-            bot.reply_to(message, "Список получателей пока пуст.")
+            bot.reply_to(message, "Список получателей пока пуст.", reply_markup=build_admin_keyboard())
             return
 
         bot.reply_to(message, f"🚀 Начинаю рассылку на {len(users)} чел...")
-        sent = 0
-        failed = 0
-
+        sent = failed = 0
         for uid in users:
             try:
                 bot.send_photo(uid, photo_id, caption=custom_caption)
@@ -206,12 +355,12 @@ def handle_photo(message):
 
         bot.send_message(
             message.chat.id,
-            f"✅ Рассылка завершена.\nДоставлено: {sent}\nОшибок/заблокировали: {failed}"
+            f"✅ Рассылка завершена.\nДоставлено: {sent}\nОшибок/заблокировали: {failed}",
+            reply_markup=build_admin_keyboard()
         )
         return
 
-    # Обновление расписания + авто-уведомление всем
-    if "звонок" in caption_lower or "звонки" in caption_lower:
+    if current_state == "set_bells" or (current_state is None and ("звонок" in caption_lower or "звонки" in caption_lower)):
         write_file_id(BELLS_FILE, photo_id)
         cached_bells_id = photo_id
         bot.reply_to(message, "✅ Фото расписания звонков сохранено! Рассылаю уведомление...")
@@ -224,8 +373,57 @@ def handle_photo(message):
 
     bot.send_message(
         message.chat.id,
-        f"📣 Уведомление отправлено.\nДоставлено: {sent}\nОшибок: {failed}"
+        f"📣 Уведомление отправлено.\nДоставлено: {sent}\nОшибок: {failed}",
+        reply_markup=build_admin_keyboard()
     )
+
+# Текстовые состояния админа и предложки
+@bot.message_handler(func=lambda m: m.from_user.id == ADMIN_ID and admin_state == "broadcast_text")
+def handle_admin_broadcast_text(message):
+    global admin_state
+    with state_lock:
+        admin_state = None
+
+    text = (message.text or "").strip()
+    if not text:
+        bot.send_message(message.chat.id, "Пустой текст не шлю.", reply_markup=build_admin_keyboard())
+        return
+
+    sent, failed = notify_users(text)
+    with stats_lock:
+        stats_data["broadcasts_sent"] += 1
+
+    bot.send_message(
+        message.chat.id,
+        f"✅ Рассылка завершена.\nДоставлено: {sent}\nОшибок: {failed}",
+        reply_markup=build_admin_keyboard()
+    )
+
+@bot.message_handler(func=lambda m: m.from_user.id in waiting_suggestion and m.from_user.id != ADMIN_ID)
+def handle_suggestion_text(message):
+    user = message.from_user
+    now = time.time()
+    if now - last_suggestion_time.get(user.id, 0) < SUGGEST_COOLDOWN:
+        left = int(SUGGEST_COOLDOWN - (now - last_suggestion_time[user.id]))
+        bot.send_message(message.chat.id, f"Погоди чутка, ещё ~{left} сек.")
+        return
+
+    text = (message.text or "").strip()
+    if not text:
+        bot.send_message(message.chat.id, "Пустое сообщение не пройдёт.")
+        return
+
+    header = f"💡 <b>Предложка</b> от {html.escape(format_user_label(user))}"
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+
+    try:
+        bot.send_message(TWINK_ID, f"{header}\n\n{html.escape(text)}", parse_mode="HTML")
+        last_suggestion_time[user.id] = now
+        clear_user_state(user.id)
+        log_suggestion(f"[{stamp}] {format_user_label(user)} TEXT: {text}")
+        bot.send_message(message.chat.id, "Улетело в предложку!", reply_markup=build_main_keyboard())
+    except Exception:
+        bot.send_message(message.chat.id, "Не удалось отправить, попробуй позже.", reply_markup=build_main_keyboard())
 
 @bot.message_handler(func=lambda message: True)
 def handle_text(message):
